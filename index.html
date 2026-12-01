@@ -1,0 +1,525 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>DiffHelper — 血液形態學刷題與顯微圖譜</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%234f46e5'/%3E%3Ccircle cx='16' cy='16' r='9' fill='none' stroke='%23ffffff' stroke-width='2.4'/%3E%3Ccircle cx='16' cy='16' r='3.5' fill='%23ffffff'/%3E%3C/svg%3E">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('diffhelper_theme_v1') || 'system';
+        var resolved = saved === 'system'
+          ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+          : saved;
+        var meta = document.querySelector('meta[name="color-scheme"]');
+        if (meta && (saved === 'light' || saved === 'dark')) {
+          meta.setAttribute('content', saved);
+        }
+        document.documentElement.setAttribute('data-theme', saved);
+        document.documentElement.setAttribute('data-resolved-theme', resolved);
+      } catch (_) {}
+    })();
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-left">
+      <button type="button" id="mobileSidebarBtn" class="icon-btn mobile-only" aria-label="開啟篩選條件" title="篩選條件">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="10" y1="18" x2="14" y2="18"/></svg>
+      </button>
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 0 1 5 0c0 2-2.5 2-2.5 4.5"/><circle cx="12" cy="17.5" r=".5" fill="currentColor"/></svg>
+        </span>
+        <span class="brand-name">DiffHelper</span>
+      </div>
+      <button type="button" id="bankPickerBtn" class="pill-btn bank-btn" title="切換或匯入題庫">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4 3 9 3s9-1.34 9-3"/></svg>
+        <span id="activeBankName">載入中…</span>
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="6 9 12 15 18 9"/></svg>
+      </button>
+    </div>
+
+    <div class="header-search">
+      <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+      <input id="globalSearchInput" type="search" placeholder="搜尋血球名稱、包涵體、疾病或型態關鍵字…" aria-label="搜尋題庫">
+    </div>
+
+    <nav class="mode-tabs" aria-label="模式切換">
+      <button type="button" class="mode-tab active" data-mode="practice">刷題練習</button>
+      <button type="button" class="mode-tab" data-mode="atlas">血球圖譜</button>
+      <button type="button" class="mode-tab" data-mode="exam">隨機跑台考</button>
+    </nav>
+
+    <div class="header-actions">
+      <button type="button" id="themeToggleBtn" class="icon-btn" title="切換深色／暗室顯微模式" aria-label="切換深淺主題">
+        <svg class="icon-sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+        <svg class="icon-moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+      </button>
+      <button type="button" id="cloudSyncBtn" class="icon-btn" title="GitHub Gist 雲端同步" aria-label="雲端同步">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
+      </button>
+      <button type="button" id="tweaksToggleBtn" class="icon-btn" aria-expanded="false" aria-controls="tweaksPopover" title="顯微檢視與出題設定" aria-label="顯微與刷題設定">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+      </button>
+      <button type="button" id="resetProgressBtn" class="icon-btn desktop-only" title="重設作答紀錄" aria-label="重設作答紀錄">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div id="sidebarBackdrop" class="sidebar-backdrop hidden"></div>
+
+  <div class="app-shell">
+    <aside id="filterSidebar" class="sidebar" aria-label="篩選與進度面板">
+      <div class="sidebar-mobile-head">
+        <span>篩選條件與統計</span>
+        <button type="button" id="closeSidebarBtn" class="icon-btn" aria-label="關閉篩選">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+
+      <section class="stats-card">
+        <div class="stats-row">
+          <div>
+            <div class="stat-label">符合題數</div>
+            <div class="stat-value mono" id="statFiltered">0</div>
+          </div>
+          <div>
+            <div class="stat-label">總正確率</div>
+            <div class="stat-value mono" id="statAccuracy">—</div>
+          </div>
+          <div>
+            <div class="stat-label">待複習</div>
+            <div class="stat-value mono accent-rose" id="statWrong">0</div>
+          </div>
+        </div>
+        <div class="progress-track" aria-hidden="true">
+          <div id="statProgressBar" class="progress-fill" style="width: 0%"></div>
+        </div>
+      </section>
+
+      <div class="filter-group">
+        <div class="filter-head">
+          <span>作答狀態</span>
+          <button type="button" id="clearFiltersBtn" class="text-link">清除篩選</button>
+        </div>
+        <div id="statusFilterChips" class="chip-grid"></div>
+      </div>
+
+      <div class="filter-group">
+        <div class="filter-head"><span>題型分類</span></div>
+        <div id="qTypeFilterChips" class="chip-grid"></div>
+      </div>
+
+      <div class="filter-group">
+        <div class="filter-head"><span>細胞譜系</span></div>
+        <div id="lineageFilterChips" class="chip-list"></div>
+      </div>
+
+      <div class="filter-group">
+        <div class="filter-head"><span>圖片與教學來源</span></div>
+        <div id="sourceFilterChips" class="chip-grid"></div>
+      </div>
+
+      <div class="filter-group">
+        <div class="filter-head"><span>檢體別</span></div>
+        <div id="specimenFilterChips" class="chip-grid"></div>
+      </div>
+
+      <div class="filter-group">
+        <div class="filter-head"><span>單元 / 臨床疾病</span></div>
+        <div id="diseaseFilterChips" class="chip-list scrollable-chips"></div>
+      </div>
+
+      <div class="sidebar-footer mobile-only-block">
+        <button type="button" id="mobileResetBtn" class="btn btn-outline full-width">重設本題庫作答紀錄</button>
+      </div>
+    </aside>
+
+    <main class="main-content">
+      <!-- Empty Bank / Welcome State -->
+      <section id="emptyBankState" class="empty-state hidden">
+        <div class="empty-card">
+          <div class="empty-icon">
+            <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="9"/><path d="M12 8v4l2.5 2.5"/></svg>
+          </div>
+          <h2>尚未載入題庫</h2>
+          <p>本網站為純靜態工具。請匯入您本機產生的單檔題庫 JSON（<code>hematology-diff.json</code>），或貼上私密 GitHub Gist / 題庫連結即可開始刷題。</p>
+          <div class="empty-actions">
+            <button type="button" id="emptyImportBtn" class="btn btn-primary">匯入題庫 JSON 檔</button>
+            <button type="button" id="emptySyncBtn" class="btn btn-outline">雲端 Gist 同步</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Spot Exam Banner -->
+      <div id="examBanner" class="exam-banner hidden">
+        <div class="exam-banner-info">
+          <span class="badge badge-indigo">隨機跑台考進行中</span>
+          <span class="mono" id="examProgressText">1 / 15</span>
+          <span class="mono exam-timer" id="examTimerText">10:00</span>
+        </div>
+        <div class="exam-banner-actions">
+          <button type="button" id="finishExamBtn" class="btn btn-sm btn-danger">交卷結算</button>
+        </div>
+      </div>
+
+      <!-- Practice / Exam View -->
+      <section id="practiceView" class="practice-view">
+        <div id="noFilterMatch" class="empty-state hidden">
+          <div class="empty-card">
+            <h3>目前篩選條件無符合題目</h3>
+            <p>請放寬左側篩選條件或清除關鍵字搜尋。</p>
+            <button type="button" id="resetFilterFromEmptyBtn" class="btn btn-primary">重設所有篩選</button>
+          </div>
+        </div>
+
+        <div id="practiceActiveArea" class="practice-layout">
+          <div class="stage-meta-bar">
+            <div class="meta-badges" id="questionMetaBadges"></div>
+            <div class="meta-nav">
+              <span class="mono hud-readout" id="augHudText" title="目前影像隨機旋轉與縮放倍率">0° · 1.00x</span>
+              <div class="nav-pair">
+                <button type="button" id="prevQBtn" class="btn btn-xs btn-outline" title="上一題 (←)">上一題</button>
+                <span class="mono counter-pill" id="questionCounter">1 / 1</span>
+                <button type="button" id="nextQBtn" class="btn btn-xs btn-outline" title="下一題 (→)">下一題</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="question-prompt-box">
+            <p id="questionPrompt" class="question-prompt">請辨識圖中指定血球之英文名稱：</p>
+          </div>
+
+          <!-- Disease multi-panel switcher if question has panelImages -->
+          <div id="diseasePanelRow" class="disease-panel-row hidden"></div>
+
+          <!-- Microscope Canvas Viewport -->
+          <div class="stage-shell" id="stageShell">
+            <canvas id="microscopeCanvas" aria-label="顯微血球影像畫布"></canvas>
+
+            <div class="stage-overlay-top-right">
+              <button type="button" id="rerollAugBtn" class="stage-ctrl-btn" title="重新隨機旋轉／翻轉／縮放 (R)" aria-label="重新旋轉影像">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+              </button>
+              <button type="button" id="toggleMarkersBtn" class="stage-ctrl-btn" title="隱藏／顯示指示圈 (H)" aria-label="切換指示圈顯示">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/></svg>
+              </button>
+              <button type="button" id="toggleSiblingsBtn" class="stage-ctrl-btn hidden" title="顯示同片 A–E 其他細胞" aria-label="切換同片標記">
+                <span class="mono" style="font-size: 11px; font-weight: 700;">A-E</span>
+              </button>
+              <button type="button" id="focusTargetBtn" class="stage-ctrl-btn" title="對焦並放大目標細胞" aria-label="對焦目標">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7"/><line x1="12" y1="2" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="22"/><line x1="2" y1="12" x2="5" y2="12"/><line x1="19" y1="12" x2="22" y2="12"/></svg>
+              </button>
+              <button type="button" id="zoomInBtn" class="stage-ctrl-btn" title="放大" aria-label="放大">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              </button>
+              <button type="button" id="zoomOutBtn" class="stage-ctrl-btn" title="縮小" aria-label="縮小">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              </button>
+              <button type="button" id="zoomResetBtn" class="stage-ctrl-btn" title="重設縮放與平移 (0)" aria-label="重設視角">
+                <span class="mono" style="font-size: 11px; font-weight: 700;">1:1</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Typing Input Bar (sticky at bottom on mobile) -->
+          <form id="answerForm" class="answer-bar" novalidate>
+            <div class="answer-input-wrap">
+              <label for="answerInput" class="sr-only">輸入血球或異常型態英文名稱</label>
+              <input
+                id="answerInput"
+                type="text"
+                autocomplete="off"
+                autocorrect="off"
+                autocapitalize="off"
+                spellcheck="false"
+                enterkeyhint="send"
+                placeholder="輸入英文名稱 (例: Band form / Howell-Jolly body)…"
+              >
+              <datalist id="termDatalist"></datalist>
+            </div>
+            <div class="answer-btn-row">
+              <button type="button" id="hintBtn" class="btn btn-outline" title="逐步顯示首字母提示">
+                提示 <span id="hintLevelTag" class="mono"></span>
+              </button>
+              <button type="submit" id="submitAnswerBtn" class="btn btn-primary">送出</button>
+              <button type="button" id="skipBtn" class="btn btn-ghost">略過</button>
+            </div>
+            <div class="answer-sub-row">
+              <span id="hintMaskDisplay" class="hint-mask mono hidden"></span>
+              <div class="inline-toggles">
+                <label class="mini-check">
+                  <input type="checkbox" id="inlineTypoCheck">
+                  <span>容許 1 字拼錯</span>
+                </label>
+                <label class="mini-check">
+                  <input type="checkbox" id="inlineAutocompleteCheck">
+                  <span>術語補全</span>
+                </label>
+              </div>
+            </div>
+          </form>
+
+          <!-- Feedback & Morphology Breakdown Card -->
+          <article id="feedbackCard" class="feedback-card hidden" aria-live="polite">
+            <div class="feedback-header">
+              <div class="feedback-status-wrap">
+                <span id="feedbackBadge" class="badge"></span>
+                <h3 id="feedbackCanonical" class="feedback-canonical"></h3>
+                <span id="feedbackChinese" class="feedback-chinese"></span>
+              </div>
+              <div class="feedback-actions">
+                <button type="button" id="openCompareBtn" class="btn btn-xs btn-outline">鑑別比較</button>
+                <button type="button" id="nextAfterSubmitBtn" class="btn btn-xs btn-primary">下一題 →</button>
+              </div>
+            </div>
+
+            <div id="diffDisplay" class="diff-box hidden"></div>
+            <div id="synonymsRow" class="synonyms-row hidden"></div>
+            <p id="explanationText" class="explanation-text hidden"></p>
+
+            <div id="morphologyGrid" class="morphology-grid hidden"></div>
+
+            <div id="confusedWithRow" class="confused-row hidden"></div>
+            <div id="siblingSummaryTable" class="sibling-table hidden"></div>
+            <div id="sourceRefFoot" class="source-ref-foot"></div>
+          </article>
+        </div>
+      </section>
+
+      <!-- Atlas Gallery View -->
+      <section id="atlasView" class="atlas-view hidden">
+        <div class="atlas-toolbar">
+          <div class="atlas-summary">
+            <h2>血液顯微圖譜瀏覽</h2>
+            <span id="atlasCountBadge" class="badge badge-neutral mono">0 張</span>
+          </div>
+          <div class="atlas-controls">
+            <label class="switch-label">
+              <input type="checkbox" id="atlasBlindfoldCheck">
+              <span>盲測遮蔽名稱（滑鼠移入或點擊揭曉）</span>
+            </label>
+          </div>
+        </div>
+        <div id="atlasGrid" class="atlas-grid"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Header Tweaks Popover -->
+  <div id="tweaksPopover" class="tweaks-popover hidden">
+    <div class="tweaks-title">顯微與刷題偏好</div>
+    <div class="tweak-row">
+      <label for="tweakRotationSelect">防背圖旋轉模式</label>
+      <select id="tweakRotationSelect">
+        <option value="free">360° 自由旋轉 + 縮放</option>
+        <option value="90">90° 正交旋轉 + 翻轉</option>
+        <option value="off">關閉旋轉（原始方向）</option>
+      </select>
+    </div>
+    <label class="tweak-check">
+      <input type="checkbox" id="tweakVignetteCheck">
+      <span>顯微鏡視野暗角 (Vignette)</span>
+    </label>
+    <label class="tweak-check">
+      <input type="checkbox" id="tweakShowSiblingsCheck">
+      <span>多細胞同片預設顯示 A–E 標記</span>
+    </label>
+    <label class="tweak-check">
+      <input type="checkbox" id="tweakShuffleCheck">
+      <span>刷題列表隨機出題</span>
+    </label>
+    <div class="shortcut-hints">
+      <span>快捷鍵：<code>R</code> 重轉</span>
+      <span><code>H</code> 隱圈</span>
+      <span><code>0</code> 重設</span>
+      <span><code>Enter</code> 送出／下一題</span>
+    </div>
+  </div>
+
+  <!-- Spot Exam Setup Dialog -->
+  <dialog id="examSetupDialog" class="app-dialog" closedby="any">
+    <form method="dialog" class="dialog-panel">
+      <div class="dialog-head">
+        <h3>開始隨機跑台考</h3>
+        <button type="button" class="icon-btn dialog-close" data-close-dialog="examSetupDialog" aria-label="關閉">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="dialog-body form-stack">
+        <div class="field">
+          <label for="examCountSelect">出題數量</label>
+          <select id="examCountSelect">
+            <option value="10">10 題（快速測驗）</option>
+            <option value="15" selected>15 題（標準跑台）</option>
+            <option value="25">25 題（進階模擬）</option>
+            <option value="40">40 題（完整大考）</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="examScopeSelect">抽題範圍</label>
+          <select id="examScopeSelect">
+            <option value="filtered">依據目前左側篩選條件抽題</option>
+            <option value="all">全題庫隨機抽題</option>
+            <option value="wrong">只考錯題本 / 曾答錯項目</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="examTimeSelect">計時限制</label>
+          <select id="examTimeSelect">
+            <option value="600">10 分鐘</option>
+            <option value="900" selected>15 分鐘</option>
+            <option value="1500">25 分鐘</option>
+            <option value="0">不計時</option>
+          </select>
+        </div>
+        <label class="tweak-check">
+          <input type="checkbox" id="examAllowTypoCheck">
+          <span>允許 1 字母拼錯</span>
+        </label>
+      </div>
+      <div class="dialog-foot">
+        <button type="button" class="btn btn-ghost" data-close-dialog="examSetupDialog">取消</button>
+        <button type="button" id="startExamConfirmBtn" class="btn btn-primary">開始計時作答</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Spot Exam Report Dialog -->
+  <dialog id="examReportDialog" class="app-dialog dialog-wide" closedby="any">
+    <div class="dialog-panel">
+      <div class="dialog-head">
+        <h3>跑台模擬成績報告</h3>
+        <button type="button" class="icon-btn dialog-close" data-close-dialog="examReportDialog" aria-label="關閉">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div id="examReportBody" class="dialog-body"></div>
+      <div class="dialog-foot">
+        <button type="button" id="reviewWrongFromReportBtn" class="btn btn-outline">專攻本次錯題</button>
+        <button type="button" class="btn btn-primary" data-close-dialog="examReportDialog">返回練習</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Atlas Detail & Side-by-Side Differential Compare Dialog -->
+  <dialog id="atlasDetailDialog" class="app-dialog dialog-xl" closedby="any">
+    <div class="dialog-panel">
+      <div class="dialog-head">
+        <div>
+          <h3 id="detailTitle">細胞型態詳解</h3>
+          <p id="detailSubtitle" class="dialog-sub"></p>
+        </div>
+        <button type="button" class="icon-btn dialog-close" data-close-dialog="atlasDetailDialog" aria-label="關閉">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="dialog-body">
+        <div class="detail-grid">
+          <div class="detail-primary-col">
+            <div class="detail-stage-box">
+              <canvas id="detailCanvas"></canvas>
+            </div>
+            <div id="detailMorphologyBox" class="morphology-grid"></div>
+            <p id="detailExplanation" class="explanation-text"></p>
+          </div>
+          <div class="detail-compare-col">
+            <div class="compare-head">
+              <label for="compareSelect">雙欄鑑別比對：</label>
+              <select id="compareSelect"></select>
+            </div>
+            <div id="comparePreviewBox" class="compare-preview-box"></div>
+            <div id="compareMorphologyBox" class="morphology-grid"></div>
+          </div>
+        </div>
+      </div>
+      <div class="dialog-foot">
+        <button type="button" id="drillThisItemBtn" class="btn btn-outline">以此單元開始刷題</button>
+        <button type="button" class="btn btn-primary" data-close-dialog="atlasDetailDialog">關閉</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Bank Manager Dialog -->
+  <dialog id="bankManagerDialog" class="app-dialog dialog-wide" closedby="any">
+    <div class="dialog-panel">
+      <div class="dialog-head">
+        <h3>題庫管理與匯入</h3>
+        <button type="button" class="icon-btn dialog-close" data-close-dialog="bankManagerDialog" aria-label="關閉">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="dialog-body form-stack">
+        <div>
+          <h4 class="section-subhead">已載入題庫</h4>
+          <div id="bankListContainer" class="bank-list"></div>
+        </div>
+        <hr class="divider">
+        <div class="import-section">
+          <h4 class="section-subhead">匯入單檔 JSON 題庫（儲存在瀏覽器 IndexedDB）</h4>
+          <div class="import-row">
+            <input type="file" id="bankFileInput" accept=".json,application/json">
+            <button type="button" id="importFileBtn" class="btn btn-primary">讀取本機 JSON</button>
+          </div>
+          <div class="import-row" style="margin-top: 10px;">
+            <input type="url" id="bankUrlInput" placeholder="貼上題庫 JSON 網址 / GitHub / Gist URL…">
+            <button type="button" id="importUrlBtn" class="btn btn-outline">從網址匯入</button>
+          </div>
+          <div id="bankImportStatus" class="status-banner hidden"></div>
+        </div>
+      </div>
+      <div class="dialog-foot">
+        <button type="button" id="exportCurrentBankBtn" class="btn btn-outline">匯出目前題庫 JSON</button>
+        <button type="button" class="btn btn-primary" data-close-dialog="bankManagerDialog">完成</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Cloud Sync Dialog (GitHub Gist) -->
+  <dialog id="cloudSyncDialog" class="app-dialog dialog-wide" closedby="any">
+    <form class="dialog-panel" onsubmit="return false">
+      <div class="dialog-head">
+        <h3>GitHub Private Gist 跨裝置同步</h3>
+        <button type="button" class="icon-btn dialog-close" data-close-dialog="cloudSyncDialog" aria-label="關閉">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="dialog-body form-stack">
+        <p class="muted-note">您的作答紀錄、錯題與自訂匯入題庫皆可透過個人 Private Gist 在電腦、平板與手機間同步（僅存於您自己的 GitHub 帳號）。</p>
+        <div class="field">
+          <label for="syncGithubToken">GitHub Personal Access Token（需勾選 <code>gist</code> 權限）</label>
+          <input type="password" id="syncGithubToken" autocomplete="off" placeholder="ghp_xxxxxxxxxxxxxxxxxxxx">
+        </div>
+        <div class="field">
+          <label for="syncGistId">Private Gist ID</label>
+          <div class="import-row">
+            <input type="text" id="syncGistId" autocomplete="off" placeholder="貼上現有 Gist ID 或點擊右側自動建立">
+            <button type="button" id="autoCreateGistBtn" class="btn btn-outline">自動建立私密 Gist</button>
+          </div>
+        </div>
+        <div id="syncStatusBanner" class="status-banner hidden"></div>
+      </div>
+      <div class="dialog-foot sync-foot">
+        <button type="button" id="syncPullBtn" class="btn btn-outline">從雲端下載覆蓋本機</button>
+        <button type="button" id="syncPushBtn" class="btn btn-outline">以本機覆蓋雲端</button>
+        <button type="button" id="syncMergeBtn" class="btn btn-primary">雙向智慧合併</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="banks/index.js"></script>
+  <script src="banks/local.js" onerror="window.__diffHelperNoLocal = true"></script>
+  <script src="bank-store.js"></script>
+  <script src="grader.js"></script>
+  <script src="canvas-stage.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,19 @@
+# Question banks, raw photos, slides, and reference repos never go to GitHub
+data/
+slides/
+GPAHelper/
+anatomy-2.json
+banks/local.js
+banks/*/
+題庫匯入檔/
+*.pdf
+*.tif
+*.TIF
+
+# Local tooling & caches
+__pycache__/
+*.pyc
+.claude/
+node_modules/
+.DS_Store
+Thumbs.db
