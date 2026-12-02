@@ -62,6 +62,15 @@
   }
 
   /**
+   * Compute screen-space radius in CSS pixels proportional to current zoom & augScale.
+   */
+  function computeMarkerRadiusPx(normR, imgW, imgH, totalFit, augScale, canvasW, canvasH) {
+    const raw = (normR || 0.085) * Math.min(imgW, imgH) * totalFit * (augScale || 1);
+    const maxR = Math.max(24, Math.min(canvasW, canvasH) * 0.45);
+    return clamp(raw, 16, maxR);
+  }
+
+  /**
    * Project a normalized image coordinate [0..1, 0..1] to CSS canvas pixels [px, py].
    */
   function projectPoint(normPt, imgW, imgH, aug, viewState, canvasW, canvasH) {
@@ -548,28 +557,35 @@
       if (!this.markersHidden && hasPointTarget) {
         if (this.showSiblings && Array.isArray(this.target.siblings) && this.target.siblings.length > 0) {
           const primaryKey = this.target.letter || this.target.originalLabel || '';
-          for (const sib of this.target.siblings) {
-            const key = sib.letter || sib.label || '';
+          const ordered = this.target.siblings
+            .map((sib) => {
+              const key = sib.letter || sib.label || '';
+              const isPrimary = Boolean(key && primaryKey && key === primaryKey);
+              const status = this.siblingStatusMap.get(key) || (isPrimary ? 'active' : 'pending');
+              return { sib, key, isPrimary, status };
+            })
+            .sort((a, b) => Number(a.isPrimary) - Number(b.isPrimary));
+          const placedBadges = [];
+          for (const item of ordered) {
+            const sib = item.sib;
             const sibR = sib.r || sib.radius || 0.08;
             const p = projectPoint({ x: sib.x, y: sib.y }, imgW, imgH, this.aug, this.viewState, w, h);
-            const rPx = clamp(sibR * Math.min(imgW, imgH) * p.totalFit * (this.aug.scale || 1), 18, 68);
-            const isPrimary = Boolean(key && primaryKey && key === primaryKey);
-            const status = this.siblingStatusMap.get(key) || (isPrimary ? 'active' : 'pending');
-            this._drawUprightMarker(ctx, p.x, p.y, rPx, key || '•', isPrimary, status, w, h);
+            const rPx = computeMarkerRadiusPx(sibR, imgW, imgH, p.totalFit, this.aug.scale, w, h);
+            this._drawUprightMarker(ctx, p.x, p.y, rPx, item.key || '•', item.isPrimary, item.status, w, h, placedBadges);
           }
         } else {
           const p = projectPoint({ x: this.target.x, y: this.target.y }, imgW, imgH, this.aug, this.viewState, w, h);
           const tr = this.target.r || this.target.radius || 0.085;
-          const rPx = clamp(tr * Math.min(imgW, imgH) * p.totalFit * (this.aug.scale || 1), 22, 74);
+          const rPx = computeMarkerRadiusPx(tr, imgW, imgH, p.totalFit, this.aug.scale, w, h);
           const lbl = this.target.letter || this.target.originalLabel || 'Target';
-          this._drawUprightMarker(ctx, p.x, p.y, rPx, lbl, true, 'active', w, h);
+          this._drawUprightMarker(ctx, p.x, p.y, rPx, lbl, true, 'active', w, h, null);
         }
       }
 
       ctx.restore();
     }
 
-    _drawUprightMarker(ctx, px, py, rPx, label, isPrimary, status, canvasW, canvasH) {
+    _drawUprightMarker(ctx, px, py, rPx, label, isPrimary, status, canvasW, canvasH, placedBadges) {
       let strokeColor = '#4f46e5';
       let badgeBg = 'rgba(15, 23, 42, 0.88)';
       let ringWidth = 2.5;
@@ -623,23 +639,73 @@
         ctx.stroke();
       }
 
-      // Upright pill badge anchored cleanly near top-left or bottom-right (clipped inside canvas)
+      // Upright pill badge with sibling collision avoidance
       const text = label || 'Target';
       ctx.font = '700 12px "JetBrains Mono", "Plus Jakarta Sans", sans-serif';
       const tw = ctx.measureText(text).width;
       const bw = Math.max(24, tw + 14);
       const bh = 22;
 
-      const placeBelow = py - rPx - bh - 8 < 8;
-      let bx = px - bw / 2;
-      let by = placeBelow ? py + rPx + 8 : py - rPx - bh - 8;
-      bx = clamp(bx, 8, Math.max(8, canvasW - bw - 8));
-      by = clamp(by, 8, Math.max(8, canvasH - bh - 8));
+      const gap = 8;
+      const maxBx = Math.max(8, canvasW - bw - 8);
+      const maxBy = Math.max(8, canvasH - bh - 8);
+      const diag = rPx * 0.72;
+      const candidates = [
+        [px - bw / 2, py - rPx - bh - gap],
+        [px - bw / 2, py + rPx + gap],
+        [px + rPx + gap, py - bh / 2],
+        [px - rPx - bw - gap, py - bh / 2],
+        [px + diag, py - diag - bh],
+        [px - diag - bw, py - diag - bh],
+        [px + diag, py + diag],
+        [px - diag - bw, py + diag]
+      ].map(([cx, cy]) => ({
+        bx: clamp(cx, 8, maxBx),
+        by: clamp(cy, 8, maxBy)
+      }));
+
+      let chosen = candidates[0];
+      if (Array.isArray(placedBadges) && placedBadges.length > 0) {
+        const pad = 3;
+        let bestOverlap = Infinity;
+        for (const cand of candidates) {
+          let overlap = 0;
+          for (const prev of placedBadges) {
+            const ox = Math.max(0, Math.min(cand.bx + bw + pad, prev.x2) - Math.max(cand.bx - pad, prev.x1));
+            const oy = Math.max(0, Math.min(cand.by + bh + pad, prev.y2) - Math.max(cand.by - pad, prev.y1));
+            overlap += ox * oy;
+          }
+          if (overlap === 0) {
+            chosen = cand;
+            bestOverlap = 0;
+            break;
+          }
+          if (overlap < bestOverlap) {
+            bestOverlap = overlap;
+            chosen = cand;
+          }
+        }
+        placedBadges.push({ x1: chosen.bx, y1: chosen.by, x2: chosen.bx + bw, y2: chosen.by + bh });
+      } else if (Array.isArray(placedBadges)) {
+        placedBadges.push({ x1: chosen.bx, y1: chosen.by, x2: chosen.bx + bw, y2: chosen.by + bh });
+      }
+
+      const bx = chosen.bx;
+      const by = chosen.by;
+      const badgeCx = bx + bw / 2;
+      const badgeCy = by + bh / 2;
+      const dx = badgeCx - px;
+      const dy = badgeCy - py;
+      const dist = Math.hypot(dx, dy) || 1;
+      const startX = px + (dx / dist) * rPx;
+      const startY = py + (dy / dist) * rPx;
+      const endX = clamp(startX, bx, bx + bw);
+      const endY = clamp(startY, by, by + bh);
 
       // Connector stem
       ctx.beginPath();
-      ctx.moveTo(px, placeBelow ? py + rPx : py - rPx);
-      ctx.lineTo(bx + bw / 2, placeBelow ? by : by + bh);
+      ctx.moveTo(startX, startY);
+      ctx.lineTo(endX, endY);
       ctx.strokeStyle = strokeColor;
       ctx.lineWidth = 1.75;
       ctx.stroke();
@@ -677,6 +743,7 @@
   DiffHelper.canvasMath = {
     generateAugmentation,
     computeBaseFitScale,
+    computeMarkerRadiusPx,
     projectPoint,
     unprojectPoint
   };
@@ -685,6 +752,7 @@
     module.exports = {
       generateAugmentation,
       computeBaseFitScale,
+      computeMarkerRadiusPx,
       projectPoint,
       unprojectPoint,
       MicroscopeStage

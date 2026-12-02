@@ -6,6 +6,7 @@ anatomy-2.json
 banks/local.js
 banks/*/
 題庫匯入檔/
+tools/mc_annotations.json
 *.pdf
 *.tif
 *.TIF

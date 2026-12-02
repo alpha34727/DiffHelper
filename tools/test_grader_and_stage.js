@@ -141,7 +141,14 @@ function runCanvasMathTests() {
     assert.ok(Math.abs(dx - dy) < 1e-5, `Non-isotropic scale detected: dx=${dx}, dy=${dy}`);
   }
 
-  console.log('[PASS] canvas-stage.js affine round-trip & isotropy tests');
+  // 3. Zoom-proportional marker radius scaling (no premature 68-74px clamp)
+  const baseFit = stageMath.computeBaseFitScale(imgW, imgH, canvasW, canvasH, 0.96);
+  const r1 = stageMath.computeMarkerRadiusPx(0.08, imgW, imgH, baseFit * 1.0, 1.0, canvasW, canvasH);
+  const r25 = stageMath.computeMarkerRadiusPx(0.08, imgW, imgH, baseFit * 2.5, 1.0, canvasW, canvasH);
+  assert.ok(r25 > 74, `Expected marker radius at 2.5x zoom to exceed 74px, got ${r25}`);
+  assert.ok(Math.abs(r25 / r1 - 2.5) < 1e-5, `Expected 2.5x radius scaling, got ${r25 / r1}`);
+
+  console.log('[PASS] canvas-stage.js affine round-trip, isotropy & zoom-radius tests');
 }
 
 runGraderTests();

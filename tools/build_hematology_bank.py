@@ -19,9 +19,14 @@ import math
 import os
 import re
 import sys
+import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 import pymupdf
+from scipy import ndimage as ndi
+from scipy.optimize import linear_sum_assignment
+from skimage.feature import peak_local_max
+from skimage.segmentation import watershed
 
 sys.stdout.reconfigure(encoding="utf-8")
 
@@ -32,7 +37,11 @@ BANKS_DIR = os.path.join(ROOT, "banks")
 BANK_SUBDIR = os.path.join(BANKS_DIR, "hematology-diff")
 IMAGES_OUT_DIR = os.path.join(BANK_SUBDIR, "images")
 IMPORT_OUT_DIR = os.path.join(ROOT, "題庫匯入檔")
-SCRATCH_VERIFY = r"C:\Users\Johnsou\.gemini\antigravity\brain\424ec59b-2495-4a00-9425-47bf8fedd516\scratch\verify_overlays"
+MC_ANNOTATIONS_PATH = os.path.join(os.path.dirname(__file__), "mc_annotations.json")
+SCRATCH_VERIFY = os.environ.get(
+    "DIFFHELPER_VERIFY_DIR",
+    r"C:\Users\Johnsou\.gemini\antigravity\brain\645f56b4-397f-4dcf-a9a8-aa522c410335\scratch\mc_qa",
+)
 
 sys.path.insert(0, os.path.dirname(__file__))
 from taxonomy import (
@@ -163,78 +172,120 @@ def score_letter_component(comp, dark_mask):
 
 
 def detect_stained_cells(rgb_arr, letter_mask):
-    """Detect nucleated WBC/NRBC/giant-PLT centroids via dark purple nuclear chromatin score."""
-    r = rgb_arr[:, :, 0].astype(np.int16)
-    g = rgb_arr[:, :, 1].astype(np.int16)
-    b = rgb_arr[:, :, 2].astype(np.int16)
-    # Nuclear chromatin absorbs strongly in green channel (low G), is violet-blue (B >= R - 8),
-    # and cleanly excludes pink/magenta hemoglobin in RBC rims (where R > B + 12).
-    stain = (b - g > 26) & ((r + b - 2 * g) > 54) & (b - r > -8) & (g < 145) & (~letter_mask)
-    ds = stain[::4, ::4].copy()
+    """
+    Detect individual nucleated cells (plus pale platelet/smudge fallback candidates)
+    using yellow-arrow bridging, watershed separation of touching WBCs, and cytoplasm expansion.
+    """
+    ds_rgb = rgb_arr[::2, ::2]
+    ds_let = letter_mask[::2, ::2]
+    r = ds_rgb[:, :, 0].astype(np.int16)
+    g = ds_rgb[:, :, 1].astype(np.int16)
+    b = ds_rgb[:, :, 2].astype(np.int16)
 
-    comps = find_connected_components(ds, min_area=18, max_area=40000)
+    # Yellow microscope pointer arrow (plus soft halo edges)
+    arrow = (r > 185) & (g > 180) & (b < 185) & ((r - b) > 30)
+    arrow_dil = ndi.binary_dilation(arrow, structure=np.ones((5, 5)))
+
+    # Primary nuclear chromatin mask
+    stain = (b - g > 24) & ((r + b - 2 * g) > 50) & (b - r > -10) & (g < 150) & (~ds_let)
+    # Bridge slices caused by yellow pointer arrows crossing a cell
+    closed_stain = ndi.binary_closing(stain, structure=np.ones((11, 11)))
+    stain_bridged = stain | (closed_stain & arrow_dil & (~ds_let))
+    stain_bridged = ndi.binary_fill_holes(stain_bridged)
+    # Clean tiny dust before distance transform
+    stain_clean = ndi.binary_opening(stain_bridged, structure=np.ones((3, 3)))
+    if not np.any(stain_clean):
+        stain_clean = stain_bridged
+
+    # Watershed split on nuclear distance transform so touching cells do not merge
+    nuc_dist = ndi.distance_transform_edt(stain_clean)
+    coords = peak_local_max(nuc_dist, min_distance=19, threshold_abs=5.0, labels=stain_clean.astype(np.int32))
+    markers = np.zeros(stain_clean.shape, dtype=np.int32)
+    for idx_m, (py, px) in enumerate(coords, start=1):
+        markers[py, px] = idx_m
+
+    # Secondary cytoplasm mask (blue-violet WBC cytoplasm) bounded near nuclei
+    cyto = (b - r > -4) & (b - g > 12) & (g < 210) & (~ds_let)
+    whole_mask = ndi.binary_fill_holes(stain_clean | cyto | (closed_stain & arrow_dil))
+    # Restrict expansion to within 24px (48px full-res) of nuclear chromatin so background smudges don't balloon
+    near_nuc = ndi.distance_transform_edt(~stain_clean) <= 24.0
+    whole_mask = stain_clean | (whole_mask & near_nuc)
+    whole_mask = ndi.binary_fill_holes(whole_mask)
+
+    if len(coords) > 0:
+        labels = watershed(-ndi.distance_transform_edt(whole_mask), markers, mask=whole_mask)
+    else:
+        _, labels = cv2.connectedComponents(whole_mask.astype(np.uint8))
+
     cells = []
-    for c in comps:
-        area_px = c["area"] * 16
-        # Compute center weighted toward core (non-dilated stain pixels if available)
-        cx = c["cx"] * 4.0
-        cy = c["cy"] * 4.0
+    max_lbl = int(labels.max())
+    for lbl_id in range(1, max_lbl + 1):
+        ys, xs = np.where(labels == lbl_id)
+        area_ds = len(xs)
+        if area_ds < 60:
+            continue
+        area_px = area_ds * 4
+        # Full-res coordinates
+        pts_x = xs.astype(np.float32) * 2.0
+        pts_y = ys.astype(np.float32) * 2.0
+        # Use bounding-box + centroid blend so eccentric cytoplasm is encompassed cleanly
+        x0, x1 = float(pts_x.min()), float(pts_x.max())
+        y0, y1 = float(pts_y.min()), float(pts_y.max())
+        cx = 0.65 * float(np.mean(pts_x)) + 0.35 * ((x0 + x1) * 0.5)
+        cy = 0.65 * float(np.mean(pts_y)) + 0.35 * ((y0 + y1) * 0.5)
+        r_area = math.sqrt(area_px / math.pi)
+        r_span = 0.5 * max(x1 - x0, y1 - y0)
+        r_est = 0.65 * r_area + 0.35 * r_span
         cells.append({
             "cx": cx,
             "cy": cy,
+            "r": r_est,
+            "area": area_px,
+            "kind": "nucleated",
+            "pts_x": pts_x[::2] if len(pts_x) > 400 else pts_x,
+            "pts_y": pts_y[::2] if len(pts_y) > 400 else pts_y,
+            "bbox": (int(x0), int(y0), int(x1), int(y1)),
+        })
+
+    # Pale lavender / granular non-nucleated fallback candidates (for giant platelets, smudge cells)
+    pale_only = (b - r > -2) & (b - g > 9) & (g < 226) & (~ds_let) & (labels == 0)
+    pale_only = ndi.binary_closing(pale_only, structure=np.ones((3, 3)))
+    pale_only = ndi.binary_fill_holes(pale_only)
+    num_p, p_labels = cv2.connectedComponents(pale_only.astype(np.uint8))
+    for pid in range(1, num_p):
+        ys, xs = np.where(p_labels == pid)
+        area_px = len(xs) * 4
+        if area_px < 400 or area_px > 60000:
+            continue
+        pts_x = xs.astype(np.float32) * 2.0
+        pts_y = ys.astype(np.float32) * 2.0
+        x0, x1 = float(pts_x.min()), float(pts_x.max())
+        y0, y1 = float(pts_y.min()), float(pts_y.max())
+        cells.append({
+            "cx": float(np.mean(pts_x)),
+            "cy": float(np.mean(pts_y)),
             "r": math.sqrt(area_px / math.pi),
             "area": area_px,
-            "pts_x": c["xs"].astype(np.float32) * 4.0,
-            "pts_y": c["ys"].astype(np.float32) * 4.0,
-            "bbox": (c["bbox"][0] * 4, c["bbox"][1] * 4, c["bbox"][2] * 4, c["bbox"][3] * 4),
+            "kind": "pale",
+            "pts_x": pts_x[::2] if len(pts_x) > 300 else pts_x,
+            "pts_y": pts_y[::2] if len(pts_y) > 300 else pts_y,
+            "bbox": (int(x0), int(y0), int(x1), int(y1)),
         })
+
     return cells
 
 
 def inpaint_letter_masks(rgb_arr, components):
-    """Dilate each matched letter mask and fill with local plasma halo median RGB."""
-    out = rgb_arr.copy()
-    h, w, _ = out.shape
+    """Dilate all matched letter masks by 4px and inpaint seamlessly using OpenCV Telea."""
+    if not components:
+        return rgb_arr.copy()
+    h, w, _ = rgb_arr.shape
+    mask = np.zeros((h, w), dtype=np.uint8)
     for comp in components:
-        x0, y0, x1, y1 = comp["bbox"]
-        pad = 12
-        px0 = max(0, x0 - pad)
-        py0 = max(0, y0 - pad)
-        px1 = min(w - 1, x1 + pad)
-        py1 = min(h - 1, y1 + pad)
-
-        sub_mask = np.zeros((py1 - py0 + 1, px1 - px0 + 1), dtype=bool)
-        sub_mask[comp["ys"] - py0, comp["xs"] - px0] = True
-
-        # Dilate by 4px to cover antialiased letter edges cleanly
-        dilated = sub_mask.copy()
-        for _ in range(4):
-            nxt = dilated.copy()
-            nxt[1:, :] |= dilated[:-1, :]
-            nxt[:-1, :] |= dilated[1:, :]
-            nxt[:, 1:] |= dilated[:, :-1]
-            nxt[:, :-1] |= dilated[:, 1:]
-            dilated = nxt
-
-        # Build 6px halo around dilated mask
-        halo = dilated.copy()
-        for _ in range(6):
-            nxt = halo.copy()
-            nxt[1:, :] |= halo[:-1, :]
-            nxt[:-1, :] |= halo[1:, :]
-            nxt[:, 1:] |= halo[:, :-1]
-            nxt[:, :-1] |= halo[:, 1:]
-            halo = nxt
-        halo_ring = halo & (~dilated)
-
-        patch = out[py0 : py1 + 1, px0 : px1 + 1]
-        ring_pixels = patch[halo_ring]
-        # Exclude any residual dark edge pixels
-        bright = ring_pixels[np.sum(ring_pixels, axis=1) > 180]
-        fill_rgb = np.median(bright if len(bright) > 10 else ring_pixels, axis=0).astype(np.uint8)
-        patch[dilated] = fill_rgb
-        out[py0 : py1 + 1, px0 : px1 + 1] = patch
-    return out
+        mask[comp["ys"], comp["xs"]] = 255
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
+    dilated = cv2.dilate(mask, kernel, iterations=1)
+    return cv2.inpaint(rgb_arr, dilated, inpaintRadius=4, flags=cv2.INPAINT_TELEA)
 
 
 def parse_multi_cell_filename(stem):
@@ -368,14 +419,113 @@ def build_question_item(
     return item
 
 
+LETTER_COLORS = {
+    "A": (37, 99, 235),
+    "B": (225, 29, 72),
+    "C": (5, 150, 105),
+    "D": (217, 119, 6),
+    "E": (124, 58, 237),
+}
+
+
+def render_qa_sheet(idx, rel_norm, orig_rgb, clean_rgb, assigned_coords, resolved_labels, out_path):
+    """Render side-by-side 1620x668 QA sheet (Left: original + grid, Right: inpainted + circles + grid)."""
+    panel_w, panel_h = 800, 600
+    header_h = 68
+    gap = 20
+    canvas = Image.new("RGB", (panel_w * 2 + gap, header_h + panel_h), (15, 23, 42))
+
+    left_img = Image.fromarray(orig_rgb).resize((panel_w, panel_h), Image.Resampling.LANCZOS).convert("RGBA")
+    right_img = Image.fromarray(clean_rgb).resize((panel_w, panel_h), Image.Resampling.LANCZOS).convert("RGBA")
+
+    # Draw semi-transparent coordinate grid on both panels (0.05 minor, 0.10 major)
+    def add_grid(rgba_img):
+        overlay = Image.new("RGBA", (panel_w, panel_h), (0, 0, 0, 0))
+        odraw = ImageDraw.Draw(overlay)
+        for step in range(1, 20):
+            frac = step * 0.05
+            gx = int(round(frac * panel_w))
+            gy = int(round(frac * panel_h))
+            is_major = (step % 2 == 0)
+            col = (15, 23, 42, 115) if is_major else (15, 23, 42, 48)
+            odraw.line([(gx, 0), (gx, panel_h)], fill=col, width=1)
+            odraw.line([(0, gy), (panel_w, gy)], fill=col, width=1)
+        return Image.alpha_composite(rgba_img, overlay).convert("RGB")
+
+    left_rgb = add_grid(left_img)
+    right_rgb = add_grid(right_img)
+
+    try:
+        font_hdr = ImageFont.truetype(r"C:\Windows\Fonts\arialbd.ttf", 16)
+        font_sub = ImageFont.truetype(r"C:\Windows\Fonts\arial.ttf", 13)
+        font_tick = ImageFont.truetype(r"C:\Windows\Fonts\arialbd.ttf", 11)
+        font_lbl = ImageFont.truetype(r"C:\Windows\Fonts\arialbd.ttf", 15)
+    except Exception:
+        font_hdr = font_sub = font_tick = font_lbl = ImageFont.load_default()
+
+    # Draw circles and badges on right panel
+    rdraw = ImageDraw.Draw(right_rgb)
+    for ch in sorted(assigned_coords.keys()):
+        nx, ny, nr = assigned_coords[ch]
+        px = nx * panel_w
+        py = ny * panel_h
+        pr = nr * min(panel_w, panel_h)
+        col = LETTER_COLORS.get(ch, (37, 99, 235))
+        rdraw.ellipse((px - pr, py - pr, px + pr, py + pr), outline=(255, 255, 255), width=5)
+        rdraw.ellipse((px - pr, py - pr, px + pr, py + pr), outline=col, width=3)
+        bx = int(np.clip(px - 12, 4, panel_w - 28))
+        by = int(py - pr - 22) if py - pr - 24 > 4 else int(min(panel_h - 22, py + pr + 4))
+        rdraw.rectangle((bx, by, bx + 24, by + 20), fill=col, outline=(255, 255, 255), width=1)
+        rdraw.text((bx + 7, by + 2), ch, fill=(255, 255, 255), font=font_lbl)
+
+    # Draw crisp axis ticks on both panels
+    for panel in (left_rgb, right_rgb):
+        pdraw = ImageDraw.Draw(panel)
+        for step in range(1, 10):
+            frac = step * 0.1
+            lbl = f"{frac:.1f}"
+            gx = int(round(frac * panel_w))
+            gy = int(round(frac * panel_h))
+            pdraw.rectangle((gx - 11, 2, gx + 11, 15), fill=(15, 23, 42))
+            pdraw.text((gx - 8, 2), lbl, fill=(248, 250, 252), font=font_tick)
+            pdraw.rectangle((gx - 11, panel_h - 16, gx + 11, panel_h - 3), fill=(15, 23, 42))
+            pdraw.text((gx - 8, panel_h - 15), lbl, fill=(248, 250, 252), font=font_tick)
+            pdraw.rectangle((2, gy - 7, 23, gy + 6), fill=(15, 23, 42))
+            pdraw.text((4, gy - 6), lbl, fill=(248, 250, 252), font=font_tick)
+            pdraw.rectangle((panel_w - 24, gy - 7, panel_w - 3, gy + 6), fill=(15, 23, 42))
+            pdraw.text((panel_w - 22, gy - 6), lbl, fill=(248, 250, 252), font=font_tick)
+
+    canvas.paste(left_rgb, (0, header_h))
+    canvas.paste(right_rgb, (panel_w + gap, header_h))
+
+    cdraw = ImageDraw.Draw(canvas)
+    cdraw.text((14, 10), f"mc_{idx + 1:03d}  |  {rel_norm}", fill=(248, 250, 252), font=font_hdr)
+    parts = []
+    for ch in sorted(assigned_coords.keys()):
+        nx, ny, nr = assigned_coords[ch]
+        ans = resolved_labels[ch][0]
+        parts.append(f"({ch}) {ans} [{nx:.3f}, {ny:.3f}, r={nr:.3f}]")
+    cdraw.text((14, 36), "   |   ".join(parts), fill=(148, 163, 184), font=font_sub)
+
+    canvas.save(out_path, "JPEG", quality=88)
+
+
 def process_multi_cell_tifs(rel_files):
     questions = []
     img_meta = {}
-    verify_rows = []
     os.makedirs(SCRATCH_VERIFY, exist_ok=True)
     mismatches = []
 
+    mc_overrides = {}
+    if os.path.exists(MC_ANNOTATIONS_PATH):
+        with open(MC_ANNOTATIONS_PATH, "r", encoding="utf-8") as fp:
+            mc_overrides = json.load(fp)
+        print(f"Loaded ground-truth multi-cell overrides: {len(mc_overrides)} images")
+
+    proposals = {}
+
     for idx, rel in enumerate(sorted(rel_files)):
+        rel_norm = rel.replace("\\", "/")
         full_p = os.path.join(ROOT, rel)
         stem = os.path.splitext(os.path.basename(rel))[0]
         label_map = parse_multi_cell_filename(stem)
@@ -388,7 +538,6 @@ def process_multi_cell_tifs(rel_files):
         # Pure/near-black pixels belong exclusively to overlaid A-E letters
         dark_mask = (rgb[:, :, 0] < 28) & (rgb[:, :, 1] < 28) & (rgb[:, :, 2] < 28)
         comps = find_connected_components(dark_mask, min_area=20, max_area=1600)
-        # Filter to glyph-like aspect and size
         glyphs = [
             c for c in comps
             if 10 <= c["bh"] <= 55 and 6 <= c["bw"] <= 55
@@ -403,7 +552,6 @@ def process_multi_cell_tifs(rel_files):
         # Match each expected letter cleanly
         matched = {}
         used_indices = set()
-        # Pass 1: greedy highest score for expected letters
         candidates = []
         for gi, (g, _, _, all_sc) in enumerate(scored):
             for ch in expected_letters:
@@ -419,76 +567,65 @@ def process_multi_cell_tifs(rel_files):
         if len(matched) != len(expected_letters):
             mismatches.append((rel, expected_letters, sorted(matched.keys()), len(glyphs)))
 
-        # Inpaint ALL detected glyphs (even unmatched extra dark glyph noise if any, though matched is exact)
         to_inpaint = list(matched.values())
         clean_rgb = inpaint_letter_masks(rgb, to_inpaint)
         bg_color = compute_outer_bg_color(clean_rgb)
 
-        # Locate stained nucleated cell centroids
+        # Locate separated cell instances via watershed + pale fallback
         all_cells = detect_stained_cells(clean_rgb, np.zeros((h, w), dtype=bool))
-        # Real nucleated cells / WBCs have area >= 1500 px at ~1600x1200; keep smaller only as fallback for platelets
-        large_cells = [c for c in all_cells if c["area"] >= 1500]
-        small_cells = [c for c in all_cells if 550 <= c["area"] < 1500]
-
         assigned_coords = {}
-        used_cell_idx = set()
-        letter_cell_pairs = []
-        for ch, g in matched.items():
-            lx, ly = g["cx"], g["cy"]
-            raw_lbl_lower = label_map.get(ch, "").lower()
-            is_plt = "platelet" in raw_lbl_lower or "plt" in raw_lbl_lower
-            pool = (large_cells + small_cells) if (is_plt or len(large_cells) < len(matched)) else large_cells
-            for ci, cell in enumerate(pool):
-                # True pixel-edge distance from letter centroid to nearest stained pixel of cell
-                edge_d = float(np.min(np.hypot(cell["pts_x"] - lx, cell["pts_y"] - ly)))
-                # Penalty if using a small dust/platelet candidate for a non-platelet label
-                size_pen = 0.0 if (is_plt or cell["area"] >= 1500) else 220.0
-                letter_cell_pairs.append((edge_d + size_pen, ch, id(cell), cell, lx, ly))
-        letter_cell_pairs.sort(key=lambda x: x[0])
 
-        for score_d, ch, cid, cell, lx, ly in letter_cell_pairs:
-            if ch in assigned_coords:
-                continue
-            if cid in used_cell_idx and score_d > 35:
-                continue
-            used_cell_idx.add(cid)
-            nx = float(np.clip(cell["cx"] / w, 0.04, 0.96))
-            ny = float(np.clip(cell["cy"] / h, 0.04, 0.96))
-            nr = float(np.clip((cell["r"] * 1.08) / min(w, h), 0.055, 0.115))
-            assigned_coords[ch] = (nx, ny, nr)
+        if all_cells and matched:
+            letters_list = [ch for ch in expected_letters if ch in matched]
+            cost = np.full((len(letters_list), len(all_cells)), 1e6, dtype=np.float64)
+            for li, ch in enumerate(letters_list):
+                g = matched[ch]
+                lx, ly = g["cx"], g["cy"]
+                raw_lbl_lower = label_map.get(ch, "").lower()
+                is_pale_target = any(k in raw_lbl_lower for k in ("platelet", "plt", "smudge"))
+                for ci, cell in enumerate(all_cells):
+                    edge_d = float(np.min(np.hypot(cell["pts_x"] - lx, cell["pts_y"] - ly)))
+                    if is_pale_target:
+                        pen = 60.0 if (cell["kind"] == "nucleated" and cell["area"] > 6000) else 0.0
+                    else:
+                        if cell["kind"] == "pale":
+                            pen = 380.0
+                        elif cell["area"] < 1200:
+                            pen = 240.0
+                        else:
+                            pen = 0.0
+                    cost[li, ci] = edge_d + pen
 
-        # Fallback if no stained blob detected
-        for ch, g in matched.items():
+            row_ind, col_ind = linear_sum_assignment(cost)
+            for li, ci in zip(row_ind, col_ind):
+                if cost[li, ci] >= 1e5:
+                    continue
+                ch = letters_list[li]
+                cell = all_cells[ci]
+                nx = float(np.clip(cell["cx"] / w, 0.04, 0.96))
+                ny = float(np.clip(cell["cy"] / h, 0.04, 0.96))
+                nr = float(np.clip((cell["r"] * 1.06) / min(w, h), 0.048, 0.125))
+                assigned_coords[ch] = (nx, ny, nr)
+
+        # Fallback if fewer segmented cells than letters
+        for ch in expected_letters:
             if ch not in assigned_coords:
-                nx = float(np.clip((g["cx"] + 35) / w, 0.05, 0.95))
-                ny = float(np.clip(g["cy"] / h, 0.05, 0.95))
+                g = matched.get(ch)
+                if g:
+                    nx = float(np.clip((g["cx"] + 35) / w, 0.05, 0.95))
+                    ny = float(np.clip((g["cy"] + 35) / h, 0.05, 0.95))
+                else:
+                    nx, ny = 0.5, 0.5
                 assigned_coords[ch] = (nx, ny, 0.068)
 
-        # Save clean webp image
-        safe_key = f"lab_mc_{idx + 1:03d}.webp"
-        out_img_path = os.path.join(IMAGES_OUT_DIR, safe_key)
-        save_webp(Image.fromarray(clean_rgb), out_img_path, max_dim=1150, quality=80)
-        img_meta[safe_key] = bg_color
+        # Apply verified ground-truth overrides when present
+        if rel_norm in mc_overrides:
+            for ch in expected_letters:
+                if ch in mc_overrides[rel_norm]:
+                    ov = mc_overrides[rel_norm][ch]
+                    assigned_coords[ch] = (float(ov["x"]), float(ov["y"]), float(ov["r"]))
 
-        # Save verification overlay thumbnail for first 8 + every 6th image
-        if idx < 8 or idx % 6 == 0:
-            vis = Image.fromarray(clean_rgb).copy()
-            draw = ImageDraw.Draw(vis)
-            try:
-                vfont = ImageFont.truetype(r"C:\Windows\Fonts\arialbd.ttf", 28)
-            except Exception:
-                vfont = ImageFont.load_default()
-            for ch, (nx, ny, nr) in assigned_coords.items():
-                px, py = int(nx * w), int(ny * h)
-                pr = int(nr * min(w, h))
-                draw.ellipse((px - pr, py - pr, px + pr, py + pr), outline=(79, 70, 229), width=5)
-                draw.rectangle((px - 22, max(4, py - pr - 34), px + 22, max(32, py - pr - 4)), fill=(225, 29, 72))
-                draw.text((px - 15, max(5, py - pr - 33)), f"{ch}", fill=(255, 255, 255), font=vfont)
-            vis.thumbnail((800, 600))
-            vis.save(os.path.join(SCRATCH_VERIFY, f"verify_{idx + 1:03d}.jpg"), "JPEG", quality=82)
-
-        # Build siblings summary
-        siblings = []
+        # Resolve taxonomy labels early for QA header & siblings
         resolved_labels = {}
         for ch in expected_letters:
             raw_lbl = label_map[ch]
@@ -496,6 +633,37 @@ def process_multi_cell_tifs(rel_files):
             if not canon_key:
                 raise ValueError(f"Unmapped label '{raw_lbl}' in {rel}")
             resolved_labels[ch] = (canon_key, raw_lbl)
+
+        # Save clean webp image
+        safe_key = f"lab_mc_{idx + 1:03d}.webp"
+        out_img_path = os.path.join(IMAGES_OUT_DIR, safe_key)
+        save_webp(Image.fromarray(clean_rgb), out_img_path, max_dim=1150, quality=80)
+        img_meta[safe_key] = bg_color
+
+        # Render side-by-side QA sheet for ALL 51 multi-cell images
+        qa_path = os.path.join(SCRATCH_VERIFY, f"mc_{idx + 1:03d}.jpg")
+        render_qa_sheet(idx, rel_norm, rgb, clean_rgb, assigned_coords, resolved_labels, qa_path)
+
+        proposals[f"mc_{idx + 1:03d}"] = {
+            "ref": rel_norm,
+            "image": safe_key,
+            "letters": {
+                ch: {
+                    "answer": resolved_labels[ch][0],
+                    "x": round(assigned_coords[ch][0], 4),
+                    "y": round(assigned_coords[ch][1], 4),
+                    "r": round(assigned_coords[ch][2], 4),
+                    "letter_x": round(matched[ch]["cx"] / w, 4) if ch in matched else None,
+                    "letter_y": round(matched[ch]["cy"] / h, 4) if ch in matched else None,
+                }
+                for ch in expected_letters
+            },
+        }
+
+        # Build siblings summary
+        siblings = []
+        for ch in expected_letters:
+            canon_key, _ = resolved_labels[ch]
             ent = get_entity(canon_key)
             nx, ny, nr = assigned_coords[ch]
             siblings.append({
@@ -542,11 +710,14 @@ def process_multi_cell_tifs(rel_files):
                 source_type="lab_photo",
                 disease_context=disease_ctx,
                 specimen=specimen,
-                ref=rel.replace("\\", "/"),
+                ref=rel_norm,
                 target=target,
                 extra_synonyms=extra_syn,
             )
             questions.append(q)
+
+    with open(os.path.join(SCRATCH_VERIFY, "initial_proposals.json"), "w", encoding="utf-8") as fp:
+        json.dump(proposals, fp, ensure_ascii=False, indent=2)
 
     print(f"Multi-cell TIFs processed: {len(rel_files)}, questions emitted: {len(questions)}, label mismatches: {len(mismatches)}")
     if mismatches:
