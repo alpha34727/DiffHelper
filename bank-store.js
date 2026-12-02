@@ -319,7 +319,18 @@
         basePath: safeString(subj.basePath || ''),
         dataFile: safeString(subj.dataFile || ''),
         lineages: Array.isArray(subj.lineages) ? subj.lineages.map((l) => safeString(l)).filter(Boolean) : [],
-        lineageLabels: subj.lineageLabels && typeof subj.lineageLabels === 'object' ? { ...subj.lineageLabels } : {}
+        lineageLabels: subj.lineageLabels && typeof subj.lineageLabels === 'object' ? { ...subj.lineageLabels } : {},
+        slideScopes: Array.isArray(subj.slideScopes)
+          ? subj.slideScopes
+              .filter((sc) => sc && typeof sc === 'object' && (sc.id || sc.label))
+              .map((sc) => ({
+                id: safeString(sc.id || sc.label),
+                label: safeString(sc.label || sc.id),
+                shortLabel: safeString(sc.shortLabel || sc.label || sc.id),
+                subtitle: safeString(sc.subtitle || ''),
+                entities: Array.isArray(sc.entities) ? sc.entities.map((e) => safeString(e)).filter(Boolean) : []
+              }))
+          : []
       },
       taxonomy: normalizeTaxonomy(rawObj.taxonomy),
       questions,

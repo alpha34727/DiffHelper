@@ -42,6 +42,68 @@
     'Other BM Cells': 'var(--lin-other)'
   };
 
+  const DEFAULT_HEMATOLOGY_SLIDE_SCOPES = [
+    {
+      id: 'exp5',
+      label: 'EXP [5] RBC Morphology',
+      shortLabel: 'EXP [5] RBC',
+      subtitle: '紅血球異常型態、包涵體與寄生蟲',
+      entities: [
+        'Hypochromia', 'Spherocyte', 'Ovalocyte', 'Leptocyte', 'Codocyte',
+        'Stomatocyte', 'Knizocyte', 'Dacryocyte', 'Keratocyte', 'Schistocyte',
+        'Drepanocyte', 'Echinocyte', 'Acanthocyte', 'Howell-Jolly body',
+        'Basophilic stippling', 'Pappenheimer bodies', 'Cabot ring', 'Heinz bodies',
+        'Orthochromatic normoblast', 'Polychromatophilic normoblast',
+        'Rouleaux formation', 'Agglutination', 'Malaria'
+      ]
+    },
+    {
+      id: 'exp7',
+      label: 'EXP [7] WBC Morphology (I)',
+      shortLabel: 'EXP [7] WBC (I)',
+      subtitle: '正常周邊血白血球與血小板',
+      entities: [
+        'Band form', 'Segmented neutrophil', 'Eosinophil', 'Basophil',
+        'Small lymphocyte', 'Large lymphocyte', 'Monocyte', 'Platelet',
+        'Platelets on top of RBC'
+      ]
+    },
+    {
+      id: 'exp12',
+      label: 'EXP [12] WBC Morphology (II)',
+      shortLabel: 'EXP [12] WBC (II)',
+      subtitle: '白血球分化前期、毒性變化與異常包涵體',
+      entities: [
+        'Myeloblast', 'Promyelocyte', 'Myelocyte', 'Metamyelocyte', 'Band form',
+        'Segmented neutrophil', 'Eosinophil', 'Basophil', 'Small lymphocyte',
+        'Large lymphocyte', 'Monocyte', 'Plasma cell', 'Pelger-Huët anomaly',
+        'Hypersegmented neutrophil', 'Barr body', 'Pyknotic cell', 'Toxic granules',
+        'Alder-Reilly anomaly', 'Chédiak-Higashi anomaly', 'Döhle body',
+        'May-Hegglin anomaly', 'Auer rod', 'LE cell', 'Hairy cell',
+        'Giant platelet', 'Megakaryocyte', 'Platelet', 'AML', 'ALL'
+      ]
+    },
+    {
+      id: 'exp13',
+      label: 'EXP [13] 血球型態',
+      shortLabel: 'EXP [13] 血球型態',
+      subtitle: '白血病、骨髓抹片與各譜系進階鑑別',
+      entities: [
+        'Myeloblast', 'Promyelocyte', 'Myelocyte', 'Eosinophilic myelocyte',
+        'Metamyelocyte', 'Band form', 'Segmented neutrophil', 'Eosinophil', 'Basophil',
+        'Monoblast', 'Promonocyte', 'Monocyte', 'Lymphoblast', 'Prolymphocyte',
+        'Small lymphocyte', 'Large lymphocyte', 'Reactive lymphocyte', 'Abnormal lymphocyte',
+        'Smudge cell', 'Hairy cell', 'Plasma cell', 'Flame cell', 'Mott cell',
+        'Pronormoblast', 'Basophilic normoblast', 'Polychromatophilic normoblast',
+        'Orthochromatic normoblast', 'Megakaryoblast', 'Megakaryocyte',
+        'Platelet', 'Giant platelet', 'Osteoblast', 'Osteoclast',
+        'Auer rod', 'Döhle body', 'Pelger-Huët anomaly', 'Dacryocyte', 'Schistocyte',
+        'Rouleaux formation', 'CML', 'AML', 'APL', 'CMML', 'AML-M4', 'CLL', 'ALL',
+        'ATLL', 'Multiple Myeloma', 'Primary Myelofibrosis', 'Essential Thrombocythemia', 'MDS'
+      ]
+    }
+  ];
+
   const state = {
     mode: 'practice', // 'practice' | 'atlas' | 'exam'
     banksCatalog: [], // [{ id, name, shortName, isLocal, dataFile, questionCount }]
@@ -50,11 +112,17 @@
     questions: [],
     taxonomy: {},
     knownTermSet: new Set(),
+    slideScopes: [],
+    slideScopeLookup: new Map(),
+    visibleCellNames: [],
+    cellFilterQuery: '',
 
     filters: {
       status: 'all', // 'all' | 'unanswered' | 'wrong' | 'correct'
       qType: 'all',
+      slideScopes: new Set(),
       lineage: 'all',
+      cells: new Set(),
       sourceType: 'all',
       specimen: 'all',
       diseaseContext: 'all',
@@ -112,6 +180,7 @@
 
   const DOM = {
     mobileSidebarBtn: $('mobileSidebarBtn'),
+    mobileFilterBadge: $('mobileFilterBadge'),
     sidebarBackdrop: $('sidebarBackdrop'),
     filterSidebar: $('filterSidebar'),
     closeSidebarBtn: $('closeSidebarBtn'),
@@ -131,10 +200,18 @@
     clearFiltersBtn: $('clearFiltersBtn'),
     statusFilterChips: $('statusFilterChips'),
     qTypeFilterChips: $('qTypeFilterChips'),
+    clearSlideScopeBtn: $('clearSlideScopeBtn'),
+    slideScopeFilterChips: $('slideScopeFilterChips'),
     lineageFilterChips: $('lineageFilterChips'),
+    selectedCellsBadge: $('selectedCellsBadge'),
+    selectVisibleCellsBtn: $('selectVisibleCellsBtn'),
+    clearCellsBtn: $('clearCellsBtn'),
+    cellFilterSearchInput: $('cellFilterSearchInput'),
+    cellFilterList: $('cellFilterList'),
     sourceFilterChips: $('sourceFilterChips'),
     specimenFilterChips: $('specimenFilterChips'),
     diseaseFilterChips: $('diseaseFilterChips'),
+    activeFilterBar: $('activeFilterBar'),
 
     emptyBankState: $('emptyBankState'),
     emptyImportBtn: $('emptyImportBtn'),
@@ -481,13 +558,20 @@
 
     DOM.activeBankName.textContent = state.activeSubject.shortName || state.activeSubject.name || entry.id;
     state.knownTermSet = grader.buildTermSet(state.questions);
+    const resolvedScopes = resolveSlideScopes(state.activeSubject, state.questions);
+    state.slideScopes = resolvedScopes.scopes;
+    state.slideScopeLookup = resolvedScopes.lookup;
     state.progress = loadProgress(entry.id);
     state.submittedMap.clear();
     state.revealedAtlasIds.clear();
+    state.cellFilterQuery = '';
+    if (DOM.cellFilterSearchInput) DOM.cellFilterSearchInput.value = '';
     state.filters = {
       status: 'all',
       qType: 'all',
+      slideScopes: new Set(),
       lineage: 'all',
+      cells: new Set(),
       sourceType: 'all',
       specimen: 'all',
       diseaseContext: 'all',
@@ -521,6 +605,68 @@
 
   /* ==================== Filtering & Stats ==================== */
 
+  function resolveSlideScopes(subject, questions) {
+    let rawScopes = Array.isArray(subject && subject.slideScopes) && subject.slideScopes.length > 0
+      ? subject.slideScopes
+      : null;
+
+    if (!rawScopes) {
+      const looksLikeHematology =
+        (subject && subject.id === 'hematology-diff') ||
+        (questions || []).some((q) => q.ref && q.ref.includes('EXP [')) ||
+        (questions || []).some((q) => ['Myeloblast', 'Neutrophil', 'Segmented neutrophil', 'Spherocyte'].includes(q.canonicalAnswer));
+      if (looksLikeHematology) {
+        rawScopes = DEFAULT_HEMATOLOGY_SLIDE_SCOPES;
+      } else {
+        // Auto-derive scopes from slide ref prefixes if any exist in custom banks
+        const byDeck = new Map();
+        (questions || []).forEach((q) => {
+          if (q.sourceType === 'slides' && q.ref) {
+            const deck = q.ref.replace(/\s+p\.\d+.*$/i, '').trim();
+            if (!deck) return;
+            if (!byDeck.has(deck)) byDeck.set(deck, new Set());
+            if (q.canonicalAnswer) byDeck.get(deck).add(q.canonicalAnswer);
+          }
+        });
+        rawScopes = Array.from(byDeck.entries()).map(([deck, ents], i) => ({
+          id: `slide_${i + 1}`,
+          label: deck.replace(/\.pdf$/i, ''),
+          shortLabel: deck.replace(/\.pdf$/i, ''),
+          subtitle: '',
+          entities: Array.from(ents)
+        }));
+      }
+    }
+
+    const lookup = new Map();
+    const scopes = rawScopes.map((sc) => {
+      const normalizedEntities = new Set(
+        (sc.entities || []).map((e) => grader.normalizeAnswer(e)).filter(Boolean)
+      );
+      const item = {
+        id: sc.id,
+        label: sc.label,
+        shortLabel: sc.shortLabel || sc.label,
+        subtitle: sc.subtitle || '',
+        entities: sc.entities || [],
+        normalizedEntities,
+        refPrefix: sc.label.toLowerCase()
+      };
+      lookup.set(item.id, item);
+      return item;
+    });
+
+    return { scopes, lookup };
+  }
+
+  function questionMatchesSlideScope(q, scope) {
+    if (!scope) return false;
+    const normAns = grader.normalizeAnswer(q.canonicalAnswer);
+    if (normAns && scope.normalizedEntities.has(normAns)) return true;
+    if (q.ref && q.ref.toLowerCase().startsWith(scope.refPrefix)) return true;
+    return false;
+  }
+
   function getQuestionStatus(qid) {
     const p = state.progress[qid];
     if (!p || !p.attempts) return 'unanswered';
@@ -536,8 +682,22 @@
       const normType = q.qType === 'cell_id' ? 'cell' : q.qType;
       if (normType !== f.qType && q.qType !== f.qType) return false;
     }
+    if (excludeKey !== 'slideScopes' && f.slideScopes && f.slideScopes.size > 0) {
+      let hit = false;
+      for (const sid of f.slideScopes) {
+        const sc = state.slideScopeLookup.get(sid);
+        if (questionMatchesSlideScope(q, sc)) {
+          hit = true;
+          break;
+        }
+      }
+      if (!hit) return false;
+    }
     if (excludeKey !== 'lineage' && f.lineage !== 'all') {
       if (q.lineage !== f.lineage) return false;
+    }
+    if (excludeKey !== 'cells' && f.cells && f.cells.size > 0) {
+      if (!f.cells.has(q.canonicalAnswer)) return false;
     }
     if (excludeKey !== 'sourceType' && f.sourceType !== 'all') {
       if (q.sourceType !== f.sourceType) return false;
@@ -590,6 +750,297 @@
     }
   }
 
+  function createCheckSvg() {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('width', '11');
+    svg.setAttribute('height', '11');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '3.2');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    const poly = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+    poly.setAttribute('points', '20 6 9 17 4 12');
+    svg.appendChild(poly);
+    return svg;
+  }
+
+  function renderSlideScopeFilters() {
+    const container = DOM.slideScopeFilterChips;
+    if (!container) return;
+    container.innerHTML = '';
+
+    const scopes = state.slideScopes || [];
+    const group = container.closest('.filter-group');
+    if (group) group.classList.toggle('hidden', scopes.length === 0);
+    if (scopes.length === 0) return;
+
+    DOM.clearSlideScopeBtn.classList.toggle('hidden', state.filters.slideScopes.size === 0);
+
+    const basePool = state.questions.filter((q) => matchesBaseFilters(q, 'slideScopes'));
+    for (const sc of scopes) {
+      let count = 0;
+      for (const q of basePool) {
+        if (questionMatchesSlideScope(q, sc)) count++;
+      }
+      const isActive = state.filters.slideScopes.has(sc.id);
+      const btn = el('button', `slide-scope-chip${isActive ? ' active' : ''}`);
+      btn.type = 'button';
+
+      const left = el('span', 'cell-check-left');
+      const box = el('span', 'cell-check-box');
+      if (isActive) box.appendChild(createCheckSvg());
+      left.appendChild(box);
+
+      const main = el('span', 'slide-scope-main');
+      main.appendChild(el('span', 'slide-scope-title', sc.label));
+      if (sc.subtitle) {
+        main.appendChild(el('span', 'slide-scope-sub', sc.subtitle));
+      }
+      left.appendChild(main);
+      btn.appendChild(left);
+      btn.appendChild(el('span', 'chip-count', String(count)));
+
+      btn.addEventListener('click', () => {
+        if (state.filters.slideScopes.has(sc.id)) {
+          state.filters.slideScopes.delete(sc.id);
+        } else {
+          state.filters.slideScopes.add(sc.id);
+        }
+        applyFilters({ resetIndex: true });
+      });
+      container.appendChild(btn);
+    }
+  }
+
+  function renderCellFilters() {
+    const container = DOM.cellFilterList;
+    if (!container) return;
+    container.innerHTML = '';
+
+    const cellMap = new Map();
+    const basePool = state.questions.filter((q) => matchesBaseFilters(q, 'cells'));
+
+    for (const q of basePool) {
+      const name = q.canonicalAnswer;
+      if (!name) continue;
+      if (!cellMap.has(name)) {
+        cellMap.set(name, {
+          name,
+          chineseName: q.chineseName || '',
+          lineage: q.lineage || '',
+          synonyms: q.acceptedSynonyms || [],
+          count: 0
+        });
+      }
+      cellMap.get(name).count++;
+    }
+
+    // Keep currently checked cells visible even if count drops to 0 under another active filter
+    for (const selectedName of state.filters.cells) {
+      if (!cellMap.has(selectedName)) {
+        const refQ = state.questions.find((item) => item.canonicalAnswer === selectedName);
+        cellMap.set(selectedName, {
+          name: selectedName,
+          chineseName: refQ ? refQ.chineseName || '' : '',
+          lineage: refQ ? refQ.lineage || '' : '',
+          synonyms: refQ ? refQ.acceptedSynonyms || [] : [],
+          count: 0
+        });
+      }
+    }
+
+    const linOrder = (state.activeSubject && state.activeSubject.lineages) || [];
+    const linRank = new Map(linOrder.map((l, idx) => [l, idx]));
+    const kw = (state.cellFilterQuery || '').trim().toLowerCase();
+
+    const rows = Array.from(cellMap.values()).filter((row) => {
+      if (!kw) return true;
+      const hay = [row.name, row.chineseName, ...(row.synonyms || [])].join(' ').toLowerCase();
+      return hay.includes(kw);
+    });
+
+    rows.sort((a, b) => {
+      const aSel = state.filters.cells.has(a.name) ? 0 : 1;
+      const bSel = state.filters.cells.has(b.name) ? 0 : 1;
+      if (aSel !== bSel) return aSel - bSel;
+      const ra = linRank.has(a.lineage) ? linRank.get(a.lineage) : 999;
+      const rb = linRank.has(b.lineage) ? linRank.get(b.lineage) : 999;
+      if (ra !== rb) return ra - rb;
+      if (b.count !== a.count) return b.count - a.count;
+      return a.name.localeCompare(b.name);
+    });
+
+    state.visibleCellNames = rows.map((r) => r.name);
+
+    const selCount = state.filters.cells.size;
+    DOM.selectedCellsBadge.classList.toggle('hidden', selCount === 0);
+    DOM.selectedCellsBadge.textContent = selCount > 0 ? `已選 ${selCount}` : '';
+    DOM.clearCellsBtn.classList.toggle('hidden', selCount === 0);
+    DOM.selectVisibleCellsBtn.disabled = rows.length === 0;
+
+    if (rows.length === 0) {
+      container.appendChild(el('p', 'muted-note', '沒有符合關鍵字的血球項目'));
+      return;
+    }
+
+    const frag = document.createDocumentFragment();
+    for (const row of rows) {
+      const isActive = state.filters.cells.has(row.name);
+      const btn = el('button', `cell-check-item${isActive ? ' active' : ''}`);
+      btn.type = 'button';
+
+      const left = el('span', 'cell-check-left');
+      const box = el('span', 'cell-check-box');
+      if (isActive) box.appendChild(createCheckSvg());
+      left.appendChild(box);
+
+      const dotColor = LINEAGE_COLORS[row.lineage];
+      if (dotColor) {
+        const dot = el('span', 'lineage-dot');
+        dot.style.backgroundColor = dotColor;
+        left.appendChild(dot);
+      }
+
+      const names = el('span', 'cell-check-names');
+      names.appendChild(el('span', 'cell-check-en', row.name));
+      if (row.chineseName) {
+        names.appendChild(el('span', 'cell-check-zh', row.chineseName));
+      }
+      left.appendChild(names);
+
+      btn.appendChild(left);
+      btn.appendChild(el('span', 'chip-count', String(row.count)));
+
+      btn.addEventListener('click', () => {
+        if (state.filters.cells.has(row.name)) {
+          state.filters.cells.delete(row.name);
+        } else {
+          state.filters.cells.add(row.name);
+        }
+        applyFilters({ resetIndex: true });
+      });
+      frag.appendChild(btn);
+    }
+    container.appendChild(frag);
+  }
+
+  function renderActiveFilterBar() {
+    const f = state.filters;
+    const pills = [];
+
+    if (f.status !== 'all') {
+      const stLabels = { unanswered: '未作答', wrong: '待複習', correct: '已答對' };
+      pills.push({
+        label: `狀態：${stLabels[f.status] || f.status}`,
+        onRemove: () => {
+          f.status = 'all';
+        }
+      });
+    }
+    if (f.qType !== 'all') {
+      pills.push({
+        label: `題型：${QTYPE_LABELS[f.qType] || f.qType}`,
+        onRemove: () => {
+          f.qType = 'all';
+        }
+      });
+    }
+    for (const sid of f.slideScopes) {
+      const sc = state.slideScopeLookup.get(sid);
+      pills.push({
+        label: `投影片：${sc ? sc.shortLabel : sid}`,
+        onRemove: () => {
+          f.slideScopes.delete(sid);
+        }
+      });
+    }
+    if (f.lineage !== 'all') {
+      const linLabels = (state.activeSubject && state.activeSubject.lineageLabels) || {};
+      pills.push({
+        label: `譜系：${linLabels[f.lineage] || f.lineage}`,
+        onRemove: () => {
+          f.lineage = 'all';
+        }
+      });
+    }
+    for (const cellName of f.cells) {
+      pills.push({
+        label: `細胞：${cellName}`,
+        onRemove: () => {
+          f.cells.delete(cellName);
+        }
+      });
+    }
+    if (f.sourceType !== 'all') {
+      pills.push({
+        label: `來源：${SOURCE_LABELS[f.sourceType] || f.sourceType}`,
+        onRemove: () => {
+          f.sourceType = 'all';
+        }
+      });
+    }
+    if (f.specimen !== 'all') {
+      pills.push({
+        label: `檢體：${f.specimen}`,
+        onRemove: () => {
+          f.specimen = 'all';
+        }
+      });
+    }
+    if (f.diseaseContext !== 'all') {
+      pills.push({
+        label: `單元：${f.diseaseContext}`,
+        onRemove: () => {
+          f.diseaseContext = 'all';
+        }
+      });
+    }
+    if (f.search) {
+      pills.push({
+        label: `搜尋：${f.search}`,
+        onRemove: () => {
+          f.search = '';
+          DOM.globalSearchInput.value = '';
+        }
+      });
+    }
+
+    if (DOM.mobileFilterBadge) {
+      DOM.mobileFilterBadge.textContent = String(pills.length);
+      DOM.mobileFilterBadge.classList.toggle('hidden', pills.length === 0);
+    }
+
+    const bar = DOM.activeFilterBar;
+    if (!bar) return;
+    bar.innerHTML = '';
+    if (pills.length === 0) {
+      bar.classList.add('hidden');
+      return;
+    }
+
+    bar.classList.remove('hidden');
+    bar.appendChild(el('span', 'active-filter-label', '目前篩選：'));
+
+    pills.forEach((p) => {
+      const btn = el('button', 'active-filter-pill');
+      btn.type = 'button';
+      btn.appendChild(el('span', '', p.label));
+      btn.appendChild(el('span', '', '×'));
+      btn.addEventListener('click', () => {
+        p.onRemove();
+        applyFilters({ resetIndex: true });
+      });
+      bar.appendChild(btn);
+    });
+
+    const resetBtn = el('button', 'text-link', '清除全部');
+    resetBtn.type = 'button';
+    resetBtn.addEventListener('click', resetAllFilters);
+    bar.appendChild(resetBtn);
+  }
+
   function renderAllFilters() {
     const qs = state.questions;
 
@@ -631,6 +1082,8 @@
       applyFilters({ resetIndex: true });
     });
 
+    renderSlideScopeFilters();
+
     // Lineage chips
     const linCounts = new Map();
     qs.forEach((q) => {
@@ -654,6 +1107,8 @@
       },
       { isList: true, dotMap: LINEAGE_COLORS }
     );
+
+    renderCellFilters();
 
     // SourceType chips
     const srcCounts = new Map();
@@ -701,6 +1156,8 @@
       state.filters.diseaseContext = v;
       applyFilters({ resetIndex: true });
     });
+
+    renderActiveFilterBar();
   }
 
   function updateStatsUI() {
@@ -744,10 +1201,14 @@
   }
 
   function resetAllFilters() {
+    state.cellFilterQuery = '';
+    if (DOM.cellFilterSearchInput) DOM.cellFilterSearchInput.value = '';
     state.filters = {
       status: 'all',
       qType: 'all',
+      slideScopes: new Set(),
       lineage: 'all',
+      cells: new Set(),
       sourceType: 'all',
       specimen: 'all',
       diseaseContext: 'all',
@@ -2007,6 +2468,31 @@
 
     DOM.clearFiltersBtn.addEventListener('click', resetAllFilters);
     DOM.resetFilterFromEmptyBtn.addEventListener('click', resetAllFilters);
+
+    if (DOM.clearSlideScopeBtn) {
+      DOM.clearSlideScopeBtn.addEventListener('click', () => {
+        state.filters.slideScopes.clear();
+        applyFilters({ resetIndex: true });
+      });
+    }
+    if (DOM.clearCellsBtn) {
+      DOM.clearCellsBtn.addEventListener('click', () => {
+        state.filters.cells.clear();
+        applyFilters({ resetIndex: true });
+      });
+    }
+    if (DOM.selectVisibleCellsBtn) {
+      DOM.selectVisibleCellsBtn.addEventListener('click', () => {
+        (state.visibleCellNames || []).forEach((name) => state.filters.cells.add(name));
+        applyFilters({ resetIndex: true });
+      });
+    }
+    if (DOM.cellFilterSearchInput) {
+      DOM.cellFilterSearchInput.addEventListener('input', () => {
+        state.cellFilterQuery = DOM.cellFilterSearchInput.value.trim();
+        renderCellFilters();
+      });
+    }
 
     const doResetProgress = () => {
       if (!state.activeBankId) return;

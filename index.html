@@ -32,6 +32,7 @@
     <div class="header-left">
       <button type="button" id="mobileSidebarBtn" class="icon-btn mobile-only" aria-label="開啟篩選條件" title="篩選條件">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="10" y1="18" x2="14" y2="18"/></svg>
+        <span id="mobileFilterBadge" class="mobile-filter-badge hidden">0</span>
       </button>
       <div class="brand">
         <span class="brand-mark" aria-hidden="true">
@@ -119,8 +120,31 @@
       </div>
 
       <div class="filter-group">
+        <div class="filter-head">
+          <span>投影片對應範圍</span>
+          <button type="button" id="clearSlideScopeBtn" class="text-link hidden">清除</button>
+        </div>
+        <div id="slideScopeFilterChips" class="chip-list"></div>
+      </div>
+
+      <div class="filter-group">
         <div class="filter-head"><span>細胞譜系</span></div>
         <div id="lineageFilterChips" class="chip-list"></div>
+      </div>
+
+      <div class="filter-group">
+        <div class="filter-head">
+          <span class="filter-title-wrap">
+            <span>指定細胞／標的</span>
+            <span id="selectedCellsBadge" class="badge badge-indigo badge-mini hidden"></span>
+          </span>
+          <span class="filter-head-actions">
+            <button type="button" id="selectVisibleCellsBtn" class="text-link">全選目前</button>
+            <button type="button" id="clearCellsBtn" class="text-link hidden">清除</button>
+          </span>
+        </div>
+        <input id="cellFilterSearchInput" type="search" class="sidebar-mini-search" placeholder="快篩細胞名稱（中／英文）…" aria-label="篩選細胞清單">
+        <div id="cellFilterList" class="chip-list cell-filter-list"></div>
       </div>
 
       <div class="filter-group">
@@ -144,6 +168,8 @@
     </aside>
 
     <main class="main-content">
+      <div id="activeFilterBar" class="active-filter-bar hidden" aria-label="目前啟用的篩選條件"></div>
+
       <!-- Empty Bank / Welcome State -->
       <section id="emptyBankState" class="empty-state hidden">
         <div class="empty-card">
